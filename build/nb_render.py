@@ -176,8 +176,12 @@ function rowCells(s, r, withTeam){
   </tr>`;
 }
 
-function rollCells(t){
-  return `<tr class="roll"><td class="l">${t.team} · 合计</td>
+ function rollCells(t, withTeam){
+   // 带「团队」列的板块，正文行是「团队 + 拍档销售 + 6 个数值」共 8 格；
+   // 合计行只写了「团队名 + 6 个数值」，少一格 → 所有数字左移一列（目标跑到「拍档销售」下面）。
+   // 这里补一个空的名字格，保证与表头对齐。
+   const nm = withTeam ? '<td></td>' : '';
+   return `<tr class="roll"><td class="l">${t.team} · 合计</td>${nm}
     <td class="num">${fmtInt(t.target)}</td>
     <td class="num">${fmtInt(t.count)}</td>
     <td class="num"><span class="pct">${fmtPct(t.pct)}${bar(t.pct)}</span></td>
