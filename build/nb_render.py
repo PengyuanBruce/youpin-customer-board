@@ -113,6 +113,8 @@ footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);color:v
 .filterbar select:focus{outline:none;border-color:var(--gold)}
 .filterbar .fcount{color:var(--ink3);font-size:12px;margin-left:auto}
 .pagebox{padding-top:8px}
+.sumwrap{padding:14px 14px 2px}
+.sumwrap .cobar{margin:0}
 </style>
 </head>
 <body>
@@ -276,6 +278,7 @@ function custPage(key, el, cfg){
     <div class="sechead"><div class="secno">${cfg.no}</div><div class="sectitle">${cfg.title}</div>
       <div class="secsub">客户 ${P.rows.length} 家 · 优爆品数据日 ${dsTxt} · 本周 = 周一起累计</div></div>
     <div class="card">
+      <div id="sum-${key}" class="sumwrap"></div>
       <div class="filterbar"><label>拍档销售</label>
         <select id="f-${key}"><option value="">全部（${P.rows.length}）</option>${sales.map(s=>`<option value="${s}">${s}</option>`).join('')}</select>
         <span class="fcount" id="fc-${key}"></span></div>
@@ -294,6 +297,21 @@ function custPage(key, el, cfg){
       <td class="num">${r.week==null?'--':fmtDelta(r.week)}</td></tr>`).join('');
     const c = document.getElementById('fc-'+key);
     if(c) c.textContent = v ? `筛选 ${rows.length} 家` : `共 ${rows.length} 家`;
+    const hit = rows.reduce((a,r)=> a + (r.count==null?0:r.count), 0);
+    const wk  = rows.reduce((a,r)=> a + (r.week==null?0:r.week), 0);
+    const noHit = rows.filter(r=>r.count==null).length;
+    const noWk  = rows.filter(r=>r.week==null).length;
+    const scope = v ? `筛选：${v}` : '全部名单';
+    const box = document.getElementById('sum-'+key);
+    if(box) box.innerHTML = `<div class="cobar" style="grid-template-columns:repeat(3,1fr)">
+      <div class="cotile"><div class="k">客户总数</div><div class="v">${fmtInt(rows.length)}<small>家</small></div>
+        <div class="s">${scope}</div></div>
+      <div class="cotile"><div class="k">优爆品合计</div><div class="v">${fmtInt(hit)}<small>个</small></div>
+        <div class="s">${noHit?`其中 ${noHit} 家未匹配到平台数据`:`${rows.length} 家全部匹配`}</div></div>
+      <div class="cotile hl"><div class="k">本周净增合计</div>
+        <div class="v ${wk<0?'neg':''}">${wk>0?'+':''}${fmtInt(wk)}<small>个</small></div>
+        <div class="s">${P.ds||'--'} vs 周一 ${P.base_ds||'--'}${noWk?` · ${noWk} 家缺基线`:''}</div></div>
+    </div>`;
   };
   document.getElementById('f-'+key).addEventListener('change', draw);
   draw();
