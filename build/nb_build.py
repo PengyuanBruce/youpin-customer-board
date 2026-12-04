@@ -494,12 +494,12 @@ def customers_block():
         rows, miss = [], 0
         for it in payload.get("rows", []):
             nm, cid = it.get("name"), it.get("id")
-            cnt = cur_name.get(_norm_name(nm))
-            if cnt is None and cid:
-                cnt = cur_id.get(str(cid))
-            base = base_name.get(_norm_name(nm))
-            if base is None and cid:
-                base = base_id.get(str(cid))
+            cnt = cur_id.get(str(cid)) if cid else None
+            if cnt is None:
+                cnt = cur_name.get(_norm_name(nm))
+            base = base_id.get(str(cid)) if cid else None
+            if base is None:
+                base = base_name.get(_norm_name(nm))
             week = None
             if cnt is not None and base is not None:
                 week = cnt - base
@@ -618,12 +618,12 @@ def customers_block():
         rows, miss = [], 0
         for it in payload.get("rows", []):
             nm, cid = it.get("name"), it.get("id")
-            cnt = cur_name.get(_norm_name(nm))
-            if cnt is None and cid:
-                cnt = cur_id.get(str(cid))
-            base = base_name.get(_norm_name(nm))
-            if base is None and cid:
-                base = base_id.get(str(cid))
+            cnt = cur_id.get(str(cid)) if cid else None
+            if cnt is None:
+                cnt = cur_name.get(_norm_name(nm))
+            base = base_id.get(str(cid)) if cid else None
+            if base is None:
+                base = base_name.get(_norm_name(nm))
             week = None
             if cnt is not None and base is not None:
                 week = cnt - base
