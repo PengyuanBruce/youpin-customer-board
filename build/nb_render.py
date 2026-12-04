@@ -8,7 +8,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>优爆品 & 市场热卖品 · 拍档数据大屏</title>
+<title>优爆品·首次年客户 &amp; 十大行业客户数据大屏</title>
 <style>
 :root{
   --bg:#0a1220; --bg2:#0e1a2c; --panel:#111e33; --panel2:#16263d;
@@ -106,19 +106,28 @@ footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);color:v
   .bar{width:38px}
   .secsub{width:100%;margin-left:0}
 }
+/* 客户名单页筛选条 */
+.filterbar{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink2)}
+.filterbar label{color:var(--ink3);font-size:12px;letter-spacing:.04em}
+.filterbar select{background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:6px 10px;font-size:13px;min-width:160px}
+.filterbar select:focus{outline:none;border-color:var(--gold)}
+.filterbar .fcount{color:var(--ink3);font-size:12px;margin-left:auto}
+.pagebox{padding-top:8px}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <div class="eyebrow">PARTNER DATA BOARD</div>
-    <h1>优爆品 &amp; 市场热卖品<span> · </span>拍档大屏</h1>
+    <h1>优爆品 · 首次年客户 &amp; 十大行业客户<span> 数据大屏</span></h1>
     <div class="sub">四个板块 = 优爆品/市场热卖品 × 拍档销售/拍档客服，名单与口径按业务表</div>
     <div class="meta" id="meta"></div>
   </header>
 </div>
 <nav><div class="wrap" id="nav"></div></nav>
 <div class="wrap" id="app"></div>
+<div class="wrap pagebox" id="page-firstyear" hidden></div>
+<div class="wrap pagebox" id="page-top10" hidden></div>
 <div class="wrap"><footer id="foot"></footer></div>
 
 <script id="board" type="application/json">__DATA__</script>
@@ -149,9 +158,22 @@ document.getElementById('meta').innerHTML = [
 ].join('');
 
 /* 导航 */
-document.getElementById('nav').innerHTML =
-  (B.company ? '<a href="#company">公司级总览</a>' : '') +
-  B.sections.map(s=>`<a href="#${s.id}">${s.no} ${s.title}</a>`).join('');
+const NAVS=[['board','优爆品 · 市场热卖'],['firstyear','首次年客户'],['top10','十大行业客户']];
+document.getElementById('nav').innerHTML = NAVS.map(([k,t],i)=>
+  `<a href="#" data-page="${k}" class="${i===0?'on':''}">${t}</a>`).join('');
+function showPage(k){
+  NAVS.forEach(([id])=>{
+    const el = document.getElementById(id==='board' ? 'app' : ('page-'+id));
+    if(el) el.hidden = (id!==k);
+  });
+  [...document.querySelectorAll('#nav a')].forEach(a=>a.classList.toggle('on', a.dataset.page===k));
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+document.getElementById('nav').addEventListener('click', e=>{
+  const a = e.target.closest('a[data-page]'); if(!a) return;
+  e.preventDefault(); showPage(a.dataset.page);
+});
+showPage('board');
 
 function colHead(kind){
   if(kind==='you-sales') return ['团队','拍档销售','优爆品目标','优爆品数','优爆品季度完成率','优爆品推P数','优爆品周增长','优爆品推P周增长'];
@@ -243,6 +265,43 @@ app.innerHTML = companyBlock(B.company) + B.sections.map(s=>{
     </div>
   </section>`;
 }).join('');
+
+/* 客户名单页（首次年 / 十大行业）：名称 + 拍档销售 + 当前优爆品数 + 本周增长 */
+function custPage(key, el, cfg){
+  const P = (B.customers||{})[key];
+  if(!P || !P.rows){ el.innerHTML = ''; return; }
+  const sales = [...new Set(P.rows.map(r=>r.sales).filter(Boolean))].sort();
+  const dsTxt = P.ds || '--';
+  el.innerHTML = `<section>
+    <div class="sechead"><div class="secno">${cfg.no}</div><div class="sectitle">${cfg.title}</div>
+      <div class="secsub">客户 ${P.rows.length} 家 · 优爆品数据日 ${dsTxt} · 本周 = 周一起累计</div></div>
+    <div class="card">
+      <div class="filterbar"><label>拍档销售</label>
+        <select id="f-${key}"><option value="">全部（${P.rows.length}）</option>${sales.map(s=>`<option value="${s}">${s}</option>`).join('')}</select>
+        <span class="fcount" id="fc-${key}"></span></div>
+      <div class="scroll"><table>
+        <thead><tr><th class="l">#</th><th class="l">客户名称</th><th class="l">拍档销售</th>
+          <th>当前优爆品数</th><th>本周增长</th></tr></thead>
+        <tbody id="tb-${key}"></tbody></table></div>
+      <div class="cap">${cfg.note}</div></div></section>`;
+  const draw = () => {
+    const v = document.getElementById('f-'+key).value;
+    const rows = P.rows.filter(r => !v || r.sales === v);
+    document.getElementById('tb-'+key).innerHTML = rows.map((r,i)=>`<tr>
+      <td class="l">${i+1}</td><td class="l"><span class="name">${r.name}</span></td>
+      <td class="l">${r.sales||'--'}</td>
+      <td class="num">${r.count==null?'--':fmtInt(r.count)}</td>
+      <td class="num">${r.week==null?'--':fmtDelta(r.week)}</td></tr>`).join('');
+    const c = document.getElementById('fc-'+key);
+    if(c) c.textContent = v ? `筛选 ${rows.length} 家` : `共 ${rows.length} 家`;
+  };
+  document.getElementById('f-'+key).addEventListener('change', draw);
+  draw();
+}
+custPage('firstyear', document.getElementById('page-firstyear'),
+  {no:'①', title:'首次年客户 · 优爆品进度', note:'名单固定为 12 月重点上门名单；优爆品数取平台「客户明细」当前优爆品数；本周增长 = 当前 − 周一基线。'});
+custPage('top10', document.getElementById('page-top10'),
+  {no:'②', title:'十大行业潜力赛道客户 · 优爆品进度', note:'名单固定为 12 月重点上门名单；优爆品数取平台「客户明细」当前优爆品数；本周增长 = 当前 − 周一基线。'});
 
 const w = B.meta.warnings || [];
 document.getElementById('foot').innerHTML = [
