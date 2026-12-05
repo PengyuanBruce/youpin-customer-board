@@ -458,7 +458,11 @@ def customers_block():
     # 本周基线：同一张表取周一（或更早最近一次）快照
     base_ds, base_name, base_id = None, {}, {}
     files = sorted(glob.glob(os.path.join(C.RAW_DIR, CUSTOMER_METRIC_GLOB)))
-    older = [f for f in files if cur_ds and cur_ds not in os.path.basename(f)]
+    # 本周基线 = 本周一（不是"上一份快照"）：ds 往前推到当周周一
+    _d = datetime.strptime(cur_ds, "%Y%m%d").date() if cur_ds else None
+    _mon = (_d - timedelta(days=_d.weekday())).strftime("%Y%m%d") if _d else None
+    _monf = [f for f in files if _mon and _mon in os.path.basename(f)]
+    older = _monf[:1] or [f for f in files if cur_ds and cur_ds not in os.path.basename(f)]
     if not older and len(files) > 1:
         older = files[:-1]
     if older:
@@ -582,7 +586,11 @@ def customers_block():
     # 本周基线：同一张表取周一（或更早最近一次）快照
     base_ds, base_name, base_id = None, {}, {}
     files = sorted(glob.glob(os.path.join(C.RAW_DIR, CUSTOMER_METRIC_GLOB)))
-    older = [f for f in files if cur_ds and cur_ds not in os.path.basename(f)]
+    # 本周基线 = 本周一（不是"上一份快照"）：ds 往前推到当周周一
+    _d = datetime.strptime(cur_ds, "%Y%m%d").date() if cur_ds else None
+    _mon = (_d - timedelta(days=_d.weekday())).strftime("%Y%m%d") if _d else None
+    _monf = [f for f in files if _mon and _mon in os.path.basename(f)]
+    older = _monf[:1] or [f for f in files if cur_ds and cur_ds not in os.path.basename(f)]
     if not older and len(files) > 1:
         older = files[:-1]
     if older:
