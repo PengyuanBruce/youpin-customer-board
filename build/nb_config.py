@@ -46,6 +46,20 @@ CARRY_TARGETS = {"汤青芬": 5415.0}
 HOT_CARRY_TARGETS = {"汤青芬": 911.0}
 
 
+# ---------------- 上门情况邮件推送（2026-12-07 用户要求） ----------------
+# 页面是 GitHub Pages 静态站，没有后端：
+#   ① 优先 POST 到免注册发信接口（FormSubmit ajax，由收件邮箱反推，不需要密钥）；
+#      首次使用需去收件箱点一次激活链接，之后正常收信。
+#   ② 接口不可达/未激活时，前端自动降级为「打开邮件客户端，正文已填好」，由填写人点发送。
+REPORT_TO = "wenyijin@qq.com"
+REPORT_CC = ""
+REPORT_ENDPOINT = "https://formsubmit.co/ajax/" + REPORT_TO
+
+
+def report_conf():
+    return {"to": REPORT_TO, "cc": REPORT_CC, "endpoint": REPORT_ENDPOINT}
+
+
 def team_of(name):
     """团队归属；不属于任何战队的人返回「—」（2026-11-26：王凡/罗金填/文一锦）。"""
     for team, members in TEAMS:
