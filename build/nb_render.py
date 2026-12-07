@@ -316,9 +316,10 @@ function custPage(key, el, cfg){
   if(!P || !P.rows){ el.innerHTML = ''; return; }
   const sales = [...new Set(P.rows.map(r=>r.sales).filter(Boolean))].sort();
   const dsTxt = P.ds || '--';
+  const fbTxt = P.fallback ? ` · 其中 ${P.fallback} 家当天无记录，取上一份快照值（标 *）` : '';
   el.innerHTML = `<section>
     <div class="sechead"><div class="secno">${cfg.no}</div><div class="sectitle">${cfg.title}</div>
-      <div class="secsub">客户 ${P.rows.length} 家 · 优爆品数据日 ${dsTxt} · 本周 = 周一起累计</div></div>
+      <div class="secsub">客户 ${P.rows.length} 家 · 优爆品数据日 ${dsTxt} · 本周 = 周一起累计${fbTxt}</div></div>
     <div class="card">
       <div id="sum-${key}" class="sumwrap"></div>
       <div class="filterbar"><label>拍档销售</label>
@@ -339,7 +340,7 @@ function custPage(key, el, cfg){
       return `<tr>
       <td class="l">${i+1}</td><td class="l"><span class="name">${r.name}</span></td>
       <td class="l">${r.sales||'--'}</td>
-      <td class="num">${r.count==null?'--':fmtInt(r.count)}</td>
+      <td class="num">${r.count==null?'--':fmtInt(r.count)}${r.fb?'<span class="dim" title="当天无记录，取上一份快照值">*</span>':''}</td>
       <td class="num">${r.week==null?'--':fmtDelta(r.week)}</td>
       <td class="tc"><button class="vbtn${done?' done':''}" data-page-key="${key}" data-i="${i}"
         title="${done?'已于 '+done+' 记录':'填写上门情况'}">${done?'已记录':'写上门'}</button></td></tr>`;
