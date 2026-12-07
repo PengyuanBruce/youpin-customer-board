@@ -47,17 +47,42 @@ HOT_CARRY_TARGETS = {"汤青芬": 911.0}
 
 
 # ---------------- 上门情况邮件推送（2026-12-07 用户要求） ----------------
-# 页面是 GitHub Pages 静态站，没有后端：
-#   ① 优先 POST 到免注册发信接口（FormSubmit ajax，由收件邮箱反推，不需要密钥）；
-#      首次使用需去收件箱点一次激活链接，之后正常收信。
-#   ② 接口不可达/未激活时，前端自动降级为「打开邮件客户端，正文已填好」，由填写人点发送。
+# 使用场景：拍档销售在自己的手机/电脑上打开页面填写，设备上可能只有浏览器，
+# 所以不能依赖邮件客户端（mailto 已废弃），必须由浏览器直接 POST 给服务端代发。
+# 通道优先级：EmailJS（浏览器直连、支持跨域）→ 自定义 endpoint → 复制文字兜底。
+# EmailJS 免费额度 200 封/月，公开的 public key 放前端是设计允许的，不是泄露。
+# 2026-12-07 实测：formsubmit.co 返回 521（源站故障）不可用，故改走 EmailJS。
 REPORT_TO = "wenyijin@qq.com"
 REPORT_CC = ""
-REPORT_ENDPOINT = "https://formsubmit.co/ajax/" + REPORT_TO
+
+# 在 https://www.emailjs.com 建好账号后，把这三个 ID 填进来即可启用自动发信。
+EMAILJS_SERVICE = ""      # 例：service_xxxxxxx（Email Services ▸ 你新增的 SMTP 服务）
+EMAILJS_TEMPLATE = ""     # 例：template_xxxxxxx（邮件模板，变量见下方 REPORT_TEMPLATE_HINT）
+EMAILJS_PUBLIC = ""       # 例：AbCdEfGhIjKlMnOp（Account ▸ General ▸ Public Key）
+
+# 可选：自建/其它发信接口（POST JSON，字段同 report_conf()["fields"]）
+REPORT_ENDPOINT = ""
+
+# 前端会用到的模板变量（EmailJS 模板里按这个写，变量名必须是英文字母）
+REPORT_TEMPLATE_HINT = {
+    "subject": "邮件标题，形如 [上门情况] 客户名 · 销售 · 日期",
+    "client": "客户名称", "sales": "拍档销售", "youpin": "当前优爆品",
+    "week": "本周增长", "date": "提交日期", "list": "所属名单",
+    "note": "上门情况", "to_email": "收件邮箱",
+}
 
 
 def report_conf():
-    return {"to": REPORT_TO, "cc": REPORT_CC, "endpoint": REPORT_ENDPOINT}
+    return {
+        "to": REPORT_TO,
+        "cc": REPORT_CC,
+        "endpoint": REPORT_ENDPOINT,
+        "emailjs": {
+            "service": EMAILJS_SERVICE,
+            "template": EMAILJS_TEMPLATE,
+            "public": EMAILJS_PUBLIC,
+        },
+    }
 
 
 def team_of(name):
