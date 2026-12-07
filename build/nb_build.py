@@ -451,138 +451,50 @@ def load_customer_metrics(ds=None):
     return meta_ds, by_name, by_id
 
 
-def customers_block():
-    """首次年 / 十大行业两张固定名单 -> 客户级优爆品数与本周增长。"""
-    out = {}
-    cur_ds, cur_name, cur_id = load_customer_metrics()
-    # 本周基线：同一张表取周一（或更早最近一次）快照
-    base_ds, base_name, base_id = None, {}, {}
-    files = sorted(glob.glob(os.path.join(C.RAW_DIR, CUSTOMER_METRIC_GLOB)))
-    # 本周基线 = 本周一（不是"上一份快照"）：ds 往前推到当周周一
-    _d = datetime.strptime(cur_ds, "%Y%m%d").date() if cur_ds else None
-    _mon = (_d - timedelta(days=_d.weekday())).strftime("%Y%m%d") if _d else None
-    _monf = [f for f in files if _mon and _mon in os.path.basename(f)]
-    older = _monf[:1] or [f for f in files if cur_ds and cur_ds not in os.path.basename(f)]
-    if not older and len(files) > 1:
-        older = files[:-1]
-    if older:
-        keep = C.RAW_DIR
-        try:
-            raw = json.load(io.open(older[-1], encoding="utf-8"))
-            base_ds = (raw.get("meta") or {}).get("ds")
-            cols = raw.get("columns") or []
-            vals = raw.get("values") or []
-            idx = {c: i for i, c in enumerate(cols)}
-            i_name = idx.get("公司名称") or idx.get("客户名称")
-            i_cnt = idx.get("当前优爆品数")
-            if i_name is not None and i_cnt is not None:
-                for row in vals:
-                    nm = row[i_name]
-                    if isinstance(nm, dict):
-                        nm = nm.get("v")
-                    v = row[i_cnt]
-                    if isinstance(v, dict):
-                        v = v.get("v")
-                    try:
-                        base_name[_norm_name(nm)] = float(v)
-                    except (TypeError, ValueError):
-                        pass
-        except Exception:
-            pass
+def load_customer_ds(ds):
+    """同一张快照里「行级 ds == 当天」的客户键集合，用于标注回落到更早一份的客户。
 
-    for key, label in (("firstyear", "首次年客户"), ("top10", "十大行业客户")):
-        path = os.path.join(CUSTOMER_LISTS, key + ".json")
-        if not os.path.exists(path):
-            continue
-        payload = json.load(io.open(path, encoding="utf-8"))
-        rows, miss = [], 0
-        for it in payload.get("rows", []):
-            nm, cid = it.get("name"), it.get("id")
-            cnt = cur_id.get(str(cid)) if cid else None
-            if cnt is None:
-                cnt = cur_name.get(_norm_name(nm))
-            base = base_id.get(str(cid)) if cid else None
-            if base is None:
-                base = base_name.get(_norm_name(nm))
-            week = None
-            if cnt is not None and base is not None:
-                week = cnt - base
-            if cnt is None:
-                miss += 1
-            rows.append({"name": nm, "sales": it.get("sales") or "",
-                         "count": cnt, "week": week,
-                         "industry": it.get("命中赛道") or it.get("二级行业") or ""})
-        out[key] = {"source": payload.get("source"), "ds": cur_ds,
-                    "base_ds": base_ds, "count": len(rows), "missing": miss,
-                    "rows": rows}
-    return out
-
-
-
-CUSTOMER_LISTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "customers")
-CUSTOMER_METRIC_GLOB = "yb-customer-*.json"
-
-
-def _norm_name(s):
-    if not s:
-        return ""
-    for ch in ("（", "）", "(", ")", " ", "\u3000", "·"):
-        s = s.replace(ch, "")
-    return s.strip()
-
-
-def load_customer_metrics(ds=None):
-    """读平台客户维度快照 yb-customer-<ds>.json，返回 (ds, name->count, id->count)。"""
-    files = sorted(glob.glob(os.path.join(C.RAW_DIR, CUSTOMER_METRIC_GLOB)))
-    if not files:
-        return None, {}, {}
-    if ds:
-        files = [f for f in files if ds in os.path.basename(f)] or files
-    path = files[-1]
+    平台「客户明细」单日约 2,0xx 行，名单里会有若干家当天没有记录；
+    nb_fix_cust.py 会用上一份干净单日件补行并把真实来源日写在行级 ds 上，
+    这里据此区分「当天值」与「回落值」，避免把旧值当成当天值展示。
+    """
+    p = os.path.join(C.RAW_DIR, f"yb-customer-{ds}.json")
+    if not os.path.exists(p):
+        return set(), set()
     try:
-        raw = json.load(io.open(path, encoding="utf-8"))
+        raw = json.load(io.open(p, encoding="utf-8"))
     except Exception:
-        return None, {}, {}
-    cols = raw.get("columns") or []
+        return set(), set()
+    cols = [c.get("name") if isinstance(c, dict) else c for c in (raw.get("columns") or [])]
     vals = raw.get("values") or []
-    meta_ds = (raw.get("meta") or {}).get("ds")
-    idx = {c: i for i, c in enumerate(cols)}
-    i_name = idx.get("公司名称") or idx.get("客户名称")
-    i_cnt = idx.get("当前优爆品数")
-    i_id = idx.get("admin_mbr_id") or idx.get("partner_id")
-    if i_name is None or i_cnt is None:
-        return meta_ds, {}, {}
-
-    def cell(v):
-        if isinstance(v, dict):
-            v = v.get("v")
-        try:
-            return float(v)
-        except (TypeError, ValueError):
-            return None
-
-    by_name, by_id = {}, {}
+    idx = {c: i for i, c in enumerate(cols) if c}
+    i_ds, i_id = idx.get("ds"), idx.get("admin_mbr_id")
+    i_nm = idx.get("公司名称") or idx.get("客户名称")
+    if i_ds is None:
+        return set(), set()
+    ids, names = set(), set()
     for row in vals:
-        nm = row[i_name] if len(row) > i_name else None
-        cnt = cell(row[i_cnt]) if len(row) > i_cnt else None
-        if isinstance(nm, dict):
-            nm = nm.get("v")
-        if not nm or cnt is None:
+        def cell(i):
+            if i is None or i >= len(row):
+                return None
+            c = row[i]
+            return c.get("v") if isinstance(c, dict) else c
+        if str(cell(i_ds) or "").strip() != ds:
             continue
-        by_name[_norm_name(nm)] = cnt
-        if i_id is not None and len(row) > i_id:
-            cid = row[i_id]
-            if isinstance(cid, dict):
-                cid = cid.get("v")
-            if cid:
-                by_id[str(cid).strip()] = cnt
-    return meta_ds, by_name, by_id
+        cid = cell(i_id)
+        if cid:
+            ids.add(str(cid).strip())
+        nm = cell(i_nm)
+        if nm:
+            names.add(_norm_name(nm))
+    return ids, names
 
 
 def customers_block():
     """首次年 / 十大行业两张固定名单 -> 客户级优爆品数与本周增长。"""
     out = {}
     cur_ds, cur_name, cur_id = load_customer_metrics()
+    same_id, same_name = load_customer_ds(cur_ds) if cur_ds else (set(), set())
     # 本周基线：同一张表取周一（或更早最近一次）快照
     base_ds, base_name, base_id = None, {}, {}
     files = sorted(glob.glob(os.path.join(C.RAW_DIR, CUSTOMER_METRIC_GLOB)))
@@ -624,11 +536,18 @@ def customers_block():
             continue
         payload = json.load(io.open(path, encoding="utf-8"))
         rows, miss = [], 0
+        fb = 0
         for it in payload.get("rows", []):
             nm, cid = it.get("name"), it.get("id")
             cnt = cur_id.get(str(cid)) if cid else None
             if cnt is None:
                 cnt = cur_name.get(_norm_name(nm))
+            # 当天没有记录、由更早一份快照补上的行，标 fb，页面据此提示
+            on_day = bool((cid and str(cid).strip() in same_id)
+                          or (not cid and _norm_name(nm) in same_name))
+            is_fb = bool(cnt is not None and not on_day)
+            if is_fb:
+                fb += 1
             base = base_id.get(str(cid)) if cid else None
             if base is None:
                 base = base_name.get(_norm_name(nm))
@@ -639,10 +558,11 @@ def customers_block():
                 miss += 1
             rows.append({"name": nm, "sales": it.get("sales") or "",
                          "count": cnt, "week": week,
-                         "industry": it.get("命中赛道") or it.get("二级行业") or ""})
+                         "industry": it.get("命中赛道") or it.get("二级行业") or "",
+                         "fb": is_fb})
         out[key] = {"source": payload.get("source"), "ds": cur_ds,
                     "base_ds": base_ds, "count": len(rows), "missing": miss,
-                    "rows": rows}
+                    "fallback": fb, "rows": rows}
     return out
 
 
