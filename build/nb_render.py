@@ -166,6 +166,7 @@ footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);color:v
     <div id="v-fields"></div>
     <textarea id="v-note" placeholder="例：11-27 已上门，对接人张总；已确认下周上架 5 款新品，需要协助改主图"></textarea>
     <div class="vfoot">
+      <button class="btn2" id="v-copy" type="button" hidden>复制内容</button>
       <button class="btn2" id="v-cancel" type="button">取消</button>
       <button class="btn2 pri" id="v-ok" type="button">提交</button>
     </div>
@@ -366,8 +367,11 @@ function custPage(key, el, cfg){
 }
 
 /* ───── 上门情况：填写后邮件推送（2026-12-07） ─────
-   静态站没有后端：先 POST 到免注册发信接口（RPT.endpoint），接口不通或未激活时
-   自动降级为「打开邮件客户端、正文已填好」。两条路径都会在本机记一条已填标记。 */
+   销售端只有一个浏览器页面，不能依赖邮件客户端，所以走「浏览器直接 POST 发信服务」：
+   ① 配了 RPT.emailjs（service/template/public）→ 调 EmailJS，服务端代发邮件；
+   ② 配了 RPT.endpoint → 打这个自定义接口；
+   ③ 都没配或发送失败 → 生成整段文字 + 复制按钮，让填写人发微信/钉钉给负责人。
+   成功与否都在本机记一条已填标记（按钮变「已记录」）。 */
 const RPT = B.report || {};
 const VLOG_KEY = 'py_visit_log_v1';
 function vlogGet(){ try{ return JSON.parse(localStorage.getItem(VLOG_KEY)||'{}'); }catch(e){ return {}; } }
@@ -390,19 +394,52 @@ function openVisit(p, btn){
   ].map(([k,v])=>`<div class="vrow"><span>${k}</span><b>${v}</b></div>`).join('');
   document.getElementById('v-note').value = '';
   document.getElementById('v-msg').textContent = '';
+  const cp = document.getElementById('v-copy');
+  cp.hidden = true; cp.dataset.text = ''; cp.textContent = '复制内容';
   const ok = document.getElementById('v-ok');
   ok.disabled = false; ok.textContent = '提交';
   document.getElementById('vmask').classList.add('on');
   setTimeout(()=>document.getElementById('v-note').focus(), 30);
 }
 function closeVisit(){ document.getElementById('vmask').classList.remove('on'); }
-function vmail(p, note, day){
-  const body = ['客户名称：'+p.name, '拍档销售：'+(p.sales||'--'), '当前优爆品：'+vnum(p.count,false),
-    '本周增长：'+vnum(p.week,true), '提交日期：'+day, '所属名单：'+p.list, '', '上门情况：', note].join('\r\n');
-  const sub = `[上门情况] ${p.name} · ${p.sales||'--'} · ${day}`;
-  let u = 'mailto:' + (RPT.to||'') + '?subject=' + encodeURIComponent(sub) + '&body=' + encodeURIComponent(body);
-  if(RPT.cc) u += '&cc=' + encodeURIComponent(RPT.cc);
-  window.location.href = u;
+function vtext(p, note, day){
+  return ['客户名称：'+p.name, '拍档销售：'+(p.sales||'--'), '当前优爆品：'+vnum(p.count,false),
+    '本周增长：'+vnum(p.week,true), '提交日期：'+day, '所属名单：'+p.list, '', '上门情况：', note].join('\n');
+}
+function vcopyFallback(t, done){
+  const ta = document.createElement('textarea');
+  ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand('copy'); done(); }catch(e){}
+  document.body.removeChild(ta);
+}
+function vcopy(){
+  const cp = document.getElementById('v-copy');
+  const t = cp.dataset.text || '';
+  if(!t) return;
+  const done = () => { cp.textContent = '已复制'; setTimeout(()=>{ cp.textContent = '复制内容'; }, 1600); };
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(t).then(done).catch(()=>vcopyFallback(t, done));
+  } else { vcopyFallback(t, done); }
+}
+function vfallback(p, note, day, why){
+  const cp = document.getElementById('v-copy');
+  cp.hidden = false; cp.dataset.text = vtext(p, note, day);
+  document.getElementById('v-msg').textContent =
+    why + ' 已生成整段文字，点「复制内容」后发微信/钉钉给负责人。';
+}
+async function vpostEmailJS(tp){
+  const E = RPT.emailjs || {};
+  const r = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      service_id: E.service, template_id: E.template,
+      user_id: E.public, template_params: tp,
+    }),
+  });
+  if(r.ok) return true;
+  let t = ''; try{ t = await r.text(); }catch(e){}
+  throw new Error('发信服务返回 ' + r.status + (t ? '：' + t.slice(0, 90) : ''));
 }
 function vdone(p, day){
   vlogSet(vkey(p.page, p.name), day);
@@ -413,40 +450,40 @@ async function submitVisit(){
   if(!vcur) return;
   const note = document.getElementById('v-note').value.trim();
   const msg = document.getElementById('v-msg'), ok = document.getElementById('v-ok');
+  const cp = document.getElementById('v-copy');
   if(!note){ msg.textContent = '请先填写上门情况再提交'; return; }
   const day = todayStr();
-  const payload = {
-    客户名称: vcur.name, 拍档销售: vcur.sales||'', 当前优爆品: vnum(vcur.count,false),
-    本周增长: vnum(vcur.week,true), 提交日期: day, 所属名单: vcur.list, 上门情况: note,
-    _subject: `[上门情况] ${vcur.name} · ${vcur.sales||'--'} · ${day}`,
-    _template: 'table', _captcha: 'false',
+  const E = RPT.emailjs || {};
+  const tp = {
+    client: vcur.name, sales: vcur.sales || '--', youpin: vnum(vcur.count, false),
+    week: vnum(vcur.week, true), date: day, list: vcur.list, note: note,
+    subject: `[上门情况] ${vcur.name} · ${vcur.sales||'--'} · ${day}`,
+    to_email: RPT.to || '',
   };
   ok.disabled = true; msg.textContent = '提交中…';
-  let sent = false;
-  if(RPT.endpoint){
-    try{
+  cp.hidden = true; cp.dataset.text = '';
+  try{
+    if(E.service && E.template && E.public){
+      await vpostEmailJS(tp);
+    }else if(RPT.endpoint){
       const r = await fetch(RPT.endpoint, {method:'POST',
         headers:{'Content-Type':'application/json','Accept':'application/json'},
-        body: JSON.stringify(payload)});
-      const j = await r.json().catch(()=>({}));
-      const flag = String(j.success===undefined?'true':j.success).toLowerCase();
-      sent = r.ok && flag !== 'false';
-      if(!sent) msg.textContent = j.message ? ('接口返回：'+j.message+'，改用邮件客户端…') : '接口未接受，改用邮件客户端…';
-    }catch(e){ msg.textContent = '接口不可达，改用邮件客户端…'; }
-  }
-  if(sent){
-    msg.textContent = '已提交，邮件已发送给 ' + (RPT.to||'') ;
+        body: JSON.stringify(tp)});
+      if(!r.ok) throw new Error('接口返回 ' + r.status);
+    }else{
+      throw new Error('尚未配置发信通道');
+    }
+    msg.textContent = '已提交，邮件已发送给 ' + (RPT.to || '负责人');
     ok.textContent = '已提交';
     vdone(vcur, day);
-  }else{
-    vmail(vcur, note, day);
-    msg.textContent = '已打开邮件客户端，请点「发送」完成推送';
-    ok.textContent = '再发一次'; ok.disabled = false;
-    vdone(vcur, day);
+  }catch(err){
+    ok.disabled = false; ok.textContent = '重试';
+    vfallback(vcur, note, day, (err && err.message ? err.message : '发送失败') + '；');
   }
 }
 document.getElementById('v-cancel').addEventListener('click', closeVisit);
 document.getElementById('v-ok').addEventListener('click', submitVisit);
+document.getElementById('v-copy').addEventListener('click', vcopy);
 document.getElementById('vmask').addEventListener('click', e => { if(e.target.id==='vmask') closeVisit(); });
 document.addEventListener('keydown', e => { if(e.key==='Escape') closeVisit(); });
 document.addEventListener('click', e => {
