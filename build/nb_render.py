@@ -115,6 +115,33 @@ footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);color:v
 .pagebox{padding-top:8px}
 .sumwrap{padding:14px 14px 2px}
 .sumwrap .cobar{margin:0}
+/* 上门记录（2026-12-07 用户要求：每行一个按钮，填写后邮件推送） */
+.tc{text-align:center}
+.vbtn{background:#16273f;color:#c7d3e4;border:1px solid #2a3d5c;border-radius:7px;padding:4px 10px;
+  font-size:12px;cursor:pointer;white-space:nowrap;font-family:inherit}
+.vbtn:hover{border-color:var(--gold);color:#fff}
+.vbtn.done{border-color:#2c6a4f;color:#3ddc97;background:#12291f}
+#vmask{position:fixed;inset:0;background:rgba(4,9,18,.74);display:none;align-items:center;
+  justify-content:center;z-index:99;padding:16px}
+#vmask.on{display:flex}
+.vbox{width:min(540px,100%);max-height:90vh;overflow:auto;background:linear-gradient(160deg,#101a30,#0c1526);
+  border:1px solid #22334f;border-radius:14px;padding:18px 18px 14px;box-shadow:0 24px 70px rgba(0,0,0,.55)}
+.vbox h3{margin:0 0 2px;font-size:16px;letter-spacing:.02em}
+.vbox .vsub{color:var(--ink3);font-size:12px;margin-bottom:12px}
+.vrow{display:flex;justify-content:space-between;gap:14px;font-size:13px;padding:6px 0;
+  border-bottom:1px dashed #1c2a42}
+.vrow span{color:var(--ink3)}
+.vrow b{font-weight:600;text-align:right}
+.vbox textarea{width:100%;box-sizing:border-box;min-height:104px;margin-top:12px;background:#0b1422;
+  color:var(--ink);border:1px solid #22334f;border-radius:10px;padding:10px 12px;font-size:13px;
+  font-family:inherit;line-height:1.6;resize:vertical}
+.vbox textarea:focus{outline:none;border-color:var(--gold)}
+.vfoot{display:flex;justify-content:flex-end;gap:10px;margin-top:12px}
+.btn2{background:#1a2b45;color:#c7d3e4;border:1px solid #2a3d5c;border-radius:8px;padding:8px 14px;
+  font-size:13px;cursor:pointer;font-family:inherit}
+.btn2.pri{background:var(--gold);color:#0b1422;border-color:var(--gold);font-weight:600}
+.btn2:disabled{opacity:.55;cursor:default}
+.vmsg{margin-top:10px;font-size:12px;color:var(--ink3);min-height:16px;line-height:1.5}
 </style>
 </head>
 <body>
@@ -131,6 +158,20 @@ footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);color:v
 <div class="wrap pagebox" id="page-firstyear" hidden></div>
 <div class="wrap pagebox" id="page-top10" hidden></div>
 <div class="wrap"><footer id="foot"></footer></div>
+
+<div id="vmask" role="dialog" aria-modal="true" aria-labelledby="v-title">
+  <div class="vbox">
+    <h3 id="v-title">上门情况</h3>
+    <div class="vsub">提交后会以邮件推送给负责人；本机同时留一条已填记录</div>
+    <div id="v-fields"></div>
+    <textarea id="v-note" placeholder="例：11-27 已上门，对接人张总；已确认下周上架 5 款新品，需要协助改主图"></textarea>
+    <div class="vfoot">
+      <button class="btn2" id="v-cancel" type="button">取消</button>
+      <button class="btn2 pri" id="v-ok" type="button">提交</button>
+    </div>
+    <div class="vmsg" id="v-msg"></div>
+  </div>
+</div>
 
 <script id="board" type="application/json">__DATA__</script>
 <script>
@@ -284,17 +325,24 @@ function custPage(key, el, cfg){
         <span class="fcount" id="fc-${key}"></span></div>
       <div class="scroll"><table>
         <thead><tr><th class="l">#</th><th class="l">客户名称</th><th class="l">拍档销售</th>
-          <th>当前优爆品数</th><th>本周增长</th></tr></thead>
+          <th>当前优爆品数</th><th>本周增长</th><th>上门记录</th></tr></thead>
         <tbody id="tb-${key}"></tbody></table></div>
       <div class="cap">${cfg.note}</div></div></section>`;
   const draw = () => {
     const v = document.getElementById('f-'+key).value;
     const rows = P.rows.filter(r => !v || r.sales === v);
-    document.getElementById('tb-'+key).innerHTML = rows.map((r,i)=>`<tr>
+    window['__vrows_'+key] = rows;   // 上报表单按行号取数
+    const _lg = vlogGet();
+    document.getElementById('tb-'+key).innerHTML = rows.map((r,i)=>{
+      const done = _lg[vkey(key, r.name)];
+      return `<tr>
       <td class="l">${i+1}</td><td class="l"><span class="name">${r.name}</span></td>
       <td class="l">${r.sales||'--'}</td>
       <td class="num">${r.count==null?'--':fmtInt(r.count)}</td>
-      <td class="num">${r.week==null?'--':fmtDelta(r.week)}</td></tr>`).join('');
+      <td class="num">${r.week==null?'--':fmtDelta(r.week)}</td>
+      <td class="tc"><button class="vbtn${done?' done':''}" data-page-key="${key}" data-i="${i}"
+        title="${done?'已于 '+done+' 记录':'填写上门情况'}">${done?'已记录':'写上门'}</button></td></tr>`;
+    }).join('');
     const c = document.getElementById('fc-'+key);
     if(c) c.textContent = v ? `筛选 ${rows.length} 家` : `共 ${rows.length} 家`;
     const hit = rows.reduce((a,r)=> a + (r.count==null?0:r.count), 0);
@@ -316,6 +364,98 @@ function custPage(key, el, cfg){
   document.getElementById('f-'+key).addEventListener('change', draw);
   draw();
 }
+
+/* ───── 上门情况：填写后邮件推送（2026-12-07） ─────
+   静态站没有后端：先 POST 到免注册发信接口（RPT.endpoint），接口不通或未激活时
+   自动降级为「打开邮件客户端、正文已填好」。两条路径都会在本机记一条已填标记。 */
+const RPT = B.report || {};
+const VLOG_KEY = 'py_visit_log_v1';
+function vlogGet(){ try{ return JSON.parse(localStorage.getItem(VLOG_KEY)||'{}'); }catch(e){ return {}; } }
+function vlogSet(k, v){ try{ const o = vlogGet(); o[k] = v; localStorage.setItem(VLOG_KEY, JSON.stringify(o)); }catch(e){} }
+function vkey(page, name){ return page + '|' + name; }
+function todayStr(){ const d = new Date(), p = n => String(n).padStart(2,'0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; }
+function vnum(v, isDelta){
+  if(v===null || v===undefined) return '--';
+  if(!isDelta) return String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return (v>0?'+':'') + Math.round(v);
+}
+let vcur = null;
+function openVisit(p, btn){
+  vcur = Object.assign({}, p, {btn:btn});
+  document.getElementById('v-fields').innerHTML = [
+    ['客户名称', p.name], ['拍档销售', p.sales||'--'],
+    ['当前优爆品', vnum(p.count, false)], ['本周增长', vnum(p.week, true)],
+    ['提交日期', todayStr()], ['所属名单', p.list],
+  ].map(([k,v])=>`<div class="vrow"><span>${k}</span><b>${v}</b></div>`).join('');
+  document.getElementById('v-note').value = '';
+  document.getElementById('v-msg').textContent = '';
+  const ok = document.getElementById('v-ok');
+  ok.disabled = false; ok.textContent = '提交';
+  document.getElementById('vmask').classList.add('on');
+  setTimeout(()=>document.getElementById('v-note').focus(), 30);
+}
+function closeVisit(){ document.getElementById('vmask').classList.remove('on'); }
+function vmail(p, note, day){
+  const body = ['客户名称：'+p.name, '拍档销售：'+(p.sales||'--'), '当前优爆品：'+vnum(p.count,false),
+    '本周增长：'+vnum(p.week,true), '提交日期：'+day, '所属名单：'+p.list, '', '上门情况：', note].join('\r\n');
+  const sub = `[上门情况] ${p.name} · ${p.sales||'--'} · ${day}`;
+  let u = 'mailto:' + (RPT.to||'') + '?subject=' + encodeURIComponent(sub) + '&body=' + encodeURIComponent(body);
+  if(RPT.cc) u += '&cc=' + encodeURIComponent(RPT.cc);
+  window.location.href = u;
+}
+function vdone(p, day){
+  vlogSet(vkey(p.page, p.name), day);
+  if(p.btn){ p.btn.classList.add('done'); p.btn.textContent = '已记录'; }
+  setTimeout(closeVisit, 1400);
+}
+async function submitVisit(){
+  if(!vcur) return;
+  const note = document.getElementById('v-note').value.trim();
+  const msg = document.getElementById('v-msg'), ok = document.getElementById('v-ok');
+  if(!note){ msg.textContent = '请先填写上门情况再提交'; return; }
+  const day = todayStr();
+  const payload = {
+    客户名称: vcur.name, 拍档销售: vcur.sales||'', 当前优爆品: vnum(vcur.count,false),
+    本周增长: vnum(vcur.week,true), 提交日期: day, 所属名单: vcur.list, 上门情况: note,
+    _subject: `[上门情况] ${vcur.name} · ${vcur.sales||'--'} · ${day}`,
+    _template: 'table', _captcha: 'false',
+  };
+  ok.disabled = true; msg.textContent = '提交中…';
+  let sent = false;
+  if(RPT.endpoint){
+    try{
+      const r = await fetch(RPT.endpoint, {method:'POST',
+        headers:{'Content-Type':'application/json','Accept':'application/json'},
+        body: JSON.stringify(payload)});
+      const j = await r.json().catch(()=>({}));
+      const flag = String(j.success===undefined?'true':j.success).toLowerCase();
+      sent = r.ok && flag !== 'false';
+      if(!sent) msg.textContent = j.message ? ('接口返回：'+j.message+'，改用邮件客户端…') : '接口未接受，改用邮件客户端…';
+    }catch(e){ msg.textContent = '接口不可达，改用邮件客户端…'; }
+  }
+  if(sent){
+    msg.textContent = '已提交，邮件已发送给 ' + (RPT.to||'') ;
+    ok.textContent = '已提交';
+    vdone(vcur, day);
+  }else{
+    vmail(vcur, note, day);
+    msg.textContent = '已打开邮件客户端，请点「发送」完成推送';
+    ok.textContent = '再发一次'; ok.disabled = false;
+    vdone(vcur, day);
+  }
+}
+document.getElementById('v-cancel').addEventListener('click', closeVisit);
+document.getElementById('v-ok').addEventListener('click', submitVisit);
+document.getElementById('vmask').addEventListener('click', e => { if(e.target.id==='vmask') closeVisit(); });
+document.addEventListener('keydown', e => { if(e.key==='Escape') closeVisit(); });
+document.addEventListener('click', e => {
+  const b = e.target.closest('.vbtn'); if(!b) return;
+  const rows = window['__vrows_'+b.dataset.pageKey] || [];
+  const r = rows[+b.dataset.i]; if(!r) return;
+  openVisit({name:r.name, sales:r.sales, count:r.count, week:r.week,
+    page:b.dataset.pageKey, list:(b.dataset.pageKey==='firstyear' ? '首次年客户' : '十大行业客户')}, b);
+});
 custPage('firstyear', document.getElementById('page-firstyear'),
   {no:'①', title:'首次年客户 · 优爆品进度', note:'名单固定为 12 月重点上门名单；优爆品数取平台「客户明细」当前优爆品数；本周增长 = 当前 − 周一基线。'});
 custPage('top10', document.getElementById('page-top10'),
