@@ -803,7 +803,7 @@ def main():
         "company": company_block(h),
         "sections": [sec1, sec2, sec3, sec4],
         "customers": customers_block(),
-        "customers": customers_block(),
+        "report": C.report_conf(),
     }
 
     save_history(h)
