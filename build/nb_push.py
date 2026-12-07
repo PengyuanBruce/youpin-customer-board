@@ -25,7 +25,7 @@ API = "https://api.github.com"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = ["index.html", "board.json", "README.md",
          "build/nb_config.py", "build/nb_build.py", "build/nb_render.py",
-         "build/nb_push.py", "build/nb_history.json"]
+         "build/nb_fix_cust.py", "build/nb_push.py", "build/nb_history.json"]
 
 TOKEN = None
 
