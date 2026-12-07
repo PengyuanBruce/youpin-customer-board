@@ -56,9 +56,9 @@ REPORT_TO = "wenyijin@qq.com"
 REPORT_CC = ""
 
 # 在 https://www.emailjs.com 建好账号后，把这三个 ID 填进来即可启用自动发信。
-EMAILJS_SERVICE = ""      # 例：service_xxxxxxx（Email Services ▸ 你新增的 SMTP 服务）
-EMAILJS_TEMPLATE = ""     # 例：template_xxxxxxx（邮件模板，变量见下方 REPORT_TEMPLATE_HINT）
-EMAILJS_PUBLIC = ""       # 例：AbCdEfGhIjKlMnOp（Account ▸ General ▸ Public Key）
+EMAILJS_SERVICE = "service_0z1rjbn"      # 例：service_xxxxxxx（Email Services ▸ 你新增的 SMTP 服务）
+EMAILJS_TEMPLATE = "template_vrt9mpp"     # 例：template_xxxxxxx（邮件模板，变量见下方 REPORT_TEMPLATE_HINT）
+EMAILJS_PUBLIC = "XTARQNN-xdQjcPOfR"       # 例：AbCdEfGhIjKlMnOp（Account ▸ General ▸ Public Key）
 
 # 可选：自建/其它发信接口（POST JSON，字段同 report_conf()["fields"]）
 REPORT_ENDPOINT = ""
