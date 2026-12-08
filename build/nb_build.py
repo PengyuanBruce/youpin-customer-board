@@ -403,6 +403,34 @@ def _norm_name(s):
     return s.strip()
 
 
+def _unwrap_value(raw):
+    """兼容两种落地形态：顶层 {columns,values} 与封套 {response:{data:{value:{...}}}}。"""
+    if "values" not in raw and isinstance(raw.get("response"), dict):
+        v = (((raw.get("response") or {}).get("data") or {}).get("value") or {})
+        if v:
+            return {"meta": raw.get("meta") or {}, "columns": v.get("columns") or [],
+                    "values": v.get("values") or []}
+    return raw
+
+
+def _col_names(cols):
+    """列定义可能是字符串，也可能是 {name} 或 {cells:[{props:{label}}]}，统一取名字。"""
+    out = []
+    for c in cols:
+        if isinstance(c, str):
+            out.append(c)
+        elif isinstance(c, dict):
+            nm = c.get("name") or c.get("title") or c.get("label")
+            if not nm:
+                cells = c.get("cells") or []
+                if cells and isinstance(cells[0], dict):
+                    nm = (cells[0].get("props") or {}).get("label")
+            out.append(nm)
+        else:
+            out.append(None)
+    return out
+
+
 def load_customer_metrics(ds=None):
     """读平台客户维度快照 yb-customer-<ds>.json，返回 (ds, name->count, id->count)。"""
     files = sorted(glob.glob(os.path.join(C.RAW_DIR, CUSTOMER_METRIC_GLOB)))
@@ -415,10 +443,11 @@ def load_customer_metrics(ds=None):
         raw = json.load(io.open(path, encoding="utf-8"))
     except Exception:
         return None, {}, {}
+    raw = _unwrap_value(raw)
     cols = raw.get("columns") or []
     vals = raw.get("values") or []
     meta_ds = (raw.get("meta") or {}).get("ds")
-    idx = {c: i for i, c in enumerate(cols)}
+    idx = {c: i for i, c in enumerate(_col_names(cols)) if c}
     i_name = idx.get("公司名称") or idx.get("客户名称")
     i_cnt = idx.get("当前优爆品数")
     i_id = idx.get("admin_mbr_id") or idx.get("partner_id")
