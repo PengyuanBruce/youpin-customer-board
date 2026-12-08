@@ -130,7 +130,10 @@ def main():
         "values": rows,
     }
     dst = os.path.join(RAW, f"yb-customer-{a.ds}.json")
-    bak = os.path.join(RAW, f"yb-customer-{a.ds}.raw.json")
+    # 备份必须放在子目录：留在 RAW 根下会被 nb_build 的 yb-customer-*.json 通配当成最新快照
+    bakdir = os.path.join(RAW, "_rawcust")
+    os.makedirs(bakdir, exist_ok=True)
+    bak = os.path.join(bakdir, f"yb-customer-{a.ds}.raw.json")
     if not os.path.exists(bak):
         os.replace(cur_p, bak)
     with io.open(dst, "w", encoding="utf-8") as f:
