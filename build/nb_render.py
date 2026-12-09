@@ -291,7 +291,7 @@ app.innerHTML = companyBlock(B.company) + B.sections.map(s=>{
   const heads = colHead(s.id);
   const win = s.week_window || {};
   const winTxt = win.status==='ok'
-    ? `周增长窗口 ${dshort(win.mon)}~${dshort(win.end)}${win.short_by?`（末端退 ${win.short_by} 天）`:''}，基线 ${dshort(win.base)}`
+    ? `周增长 = ${dshort(win.end)} 对比上周日 ${dshort(win.base)}`
     : `周增长：基线不足，暂显示 --（${win.status||'待累积'}）`;
   return `<section id="${s.id}">
     <div class="sechead">
@@ -360,7 +360,7 @@ function custPage(key, el, cfg){
         <div class="s">${noHit?`其中 ${noHit} 家未匹配到平台数据`:`${rows.length} 家全部匹配`}</div></div>
       <div class="cotile hl"><div class="k">本周净增合计</div>
         <div class="v ${wk<0?'neg':''}">${wk>0?'+':''}${fmtInt(wk)}<small>个</small></div>
-        <div class="s">${P.ds||'--'} vs 周一 ${P.base_ds||'--'}${noWk?` · ${noWk} 家缺基线`:''}</div></div>
+        <div class="s">${P.ds||'--'} vs 上周日 ${P.base_ds||'--'}${noWk?` · ${noWk} 家缺基线`:''}</div></div>
     </div>`;
   };
   document.getElementById('f-'+key).addEventListener('change', draw);
