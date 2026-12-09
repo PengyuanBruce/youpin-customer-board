@@ -46,6 +46,29 @@ def pct_of(count, target):
     return count / target * 100
 
 
+PCT_MISMATCH = []
+
+
+def pct_calc(count, target, plat=None, ctx=""):
+    """完成率一律用「数量 / 目标」现算；平台列只作一致性校验。
+
+    平台「达成率」是比例小数（0.877 = 87.7%）。旧逻辑只在 pct<=1.5 时 ×100，
+    结果 1.5~3 区间整段漏换：Ⅳ 李岩 156% 显示成 1.6%、苏梓梦 155% 显示成 1.5%，
+    Ⅲ 库亚涛 295% 显示成 3.0%（2026-12-09 用户指出「季度完成率不对」）。
+    """
+    local = None
+    if count is not None and target not in (None, 0):
+        local = count / target * 100
+    if plat is None:
+        return local
+    # 平台这一列恒为比例小数（0.877=87.7%、5.75=575%），统一 ×100；
+    # 旧代码按「<=1.5 才乘」猜量级，把 1.5~3 段整段漏掉。
+    norm = plat * 100
+    if local is not None and abs(norm - local) > 0.5:
+        PCT_MISMATCH.append(f"{ctx} 平台 {round(norm, 2)}% vs 现算 {round(local, 2)}%")
+    return local if local is not None else norm
+
+
 def week_sort_key(item):
     """按周增长降序；无基线（None）一律置底，且保持原相对顺序。"""
     w = item.get("week")
@@ -90,13 +113,15 @@ def parse_file(fname, idx):
         name = norm(r[idx["name"]].get("v"))
         if not name:
             continue
-        pct = num(r[idx["pct"]].get("v"))
-        if pct is not None and pct <= 1.5:
-            pct *= 100
+        cnt = num(r[idx["count"]].get("v"))
+        tgt = num(r[idx["target"]].get("v"))
+        if tgt == 0:
+            # 平台对「客户已全部改派/未下发」的人返回 0：那是没目标，不是目标为零
+            tgt = None
         out[name] = {
-            "count": num(r[idx["count"]].get("v")),
-            "target": num(r[idx["target"]].get("v")),
-            "pct": pct,
+            "count": cnt,
+            "target": tgt,
+            "pct": pct_calc(cnt, tgt, num(r[idx["pct"]].get("v")), f"{fname}:{name}"),
             "p4p": num(r[idx["p4p"]].get("v")),
         }
         if ds is None and "ds" in idx:
@@ -131,33 +156,14 @@ def seed_history(h):
 def parse_section(key):
     """返回 (ds, {name: {count,target,pct,p4p}})。pct 统一换算成百分数。"""
     fname, idx = C.FILES[key]
-    d, v = load_value(fname)
-    if not v:
-        return None, {}
-    rows = v.get("values") or []
-    out = {}
-    ds = None
-    for r in rows:
-        name = norm(r[idx["name"]].get("v"))
-        if not name:
-            continue
-        pct = num(r[idx["pct"]].get("v"))
-        if pct is not None and pct <= 1.5:
-            pct *= 100
-        out[name] = {
-            "count": num(r[idx["count"]].get("v")),
-            "target": num(r[idx["target"]].get("v")),
-            "pct": pct,
-            "p4p": num(r[idx["p4p"]].get("v")),
-        }
-        if ds is None:
-            ds = (r[idx["ds"]].get("v") if "ds" in idx else (v.get("params") or {}).get("ds"))
+    ds, out = parse_file(fname, idx)
     if ds is None:
+        d, v = load_value(fname)
         ds = (d.get("meta") or {}).get("ds")
-    if isinstance(ds, str):
-        ds = ds.strip().split(" ")[0].replace("-", "").replace("/", "")
-        if len(ds) >= 8 and ds[:8].isdigit():
-            ds = f"{ds[:4]}-{ds[4:6]}-{ds[6:8]}"
+        if isinstance(ds, str):
+            ds = ds.strip().split(" ")[0].replace("-", "").replace("/", "")
+            if len(ds) >= 8 and ds[:8].isdigit():
+                ds = f"{ds[:4]}-{ds[4:6]}-{ds[6:8]}"
     return ds, out
 
 
@@ -318,6 +324,7 @@ def person_row(name, m, delta_c, delta_p, carry_map=None):
     if target is None and carry_map and name in carry_map:
         target = carry_map[name]
         carry = True
+    missing = not m
     return {
         "name": name,
         "count": m.get("count"),
@@ -325,10 +332,27 @@ def person_row(name, m, delta_c, delta_p, carry_map=None):
         "carry": carry,
         "pct": m.get("pct") if m.get("pct") is not None else pct_of(m.get("count"), target),
         "p4p": m.get("p4p"),
-        "week": delta_c.get(name) if delta_c else None,
-        "p4p_week": delta_p.get(name) if delta_p else None,
-        "missing": not m,
+        # 当天在源表里没有这个人（客户被改派/离职）时，历史差算出来的「周增长」没有意义
+        "week": None if missing else (delta_c.get(name) if delta_c else None),
+        "p4p_week": None if missing else (delta_p.get(name) if delta_p else None),
+        "missing": missing,
     }
+
+
+def _off_roster(data, roster):
+    """源表里存在、但业务名单没有的人（客户改派后常见）——列出来，让人看得见差额去哪了。"""
+    names = set(roster)
+    out = [(n, m.get("count") or 0) for n, m in data.items() if n not in names and (m.get("count") or 0) > 0]
+    out.sort(key=lambda x: -x[1])
+    return out
+
+
+def _off_note(off):
+    if not off:
+        return ""
+    tot = sum(c for _, c in off)
+    who = "、".join(f"{n} {int(c)}" for n, c in off)
+    return f" 名单外另有 {len(off)} 人（{who}）合计 {int(tot)} 个，未计入本表。"
 
 
 def team_rollup(members, rows):
@@ -346,6 +370,12 @@ def team_rollup(members, rows):
             p4p += r["p4p"]
         weeks.append(r["week"])
         pweeks.append(r["p4p_week"])
+    # 合计行的周增长：源表里完全没有这个人（客户被改派走/离职）→ 计 0，不算「缺基线」；
+    # 只有「人在表里但基线快照缺」时，合计才置 --（2026-12-09 修：王钢缺席导致整队周增长变空）。
+    wk_ok = all(w is not None for w, r in zip(weeks, rows) if not r["missing"])
+    pk_ok = all(w is not None for w, r in zip(pweeks, rows) if not r["missing"])
+    wk = sum(w for w in weeks if w is not None) if wk_ok else None
+    pk = sum(w for w in pweeks if w is not None) if pk_ok else None
     return {
         "team": "",
         "members": len(members),
@@ -353,8 +383,8 @@ def team_rollup(members, rows):
         "count": cnt if have else None,
         "pct": pct_of(cnt, tgt) if tgt else None,
         "p4p": p4p if p4p else None,
-        "week": sum(weeks) if weeks and all(w is not None for w in weeks) else None,
-        "p4p_week": sum(pweeks) if pweeks and all(w is not None for w in pweeks) else None,
+        "week": wk,
+        "p4p_week": pk,
     }
 
 
@@ -650,10 +680,12 @@ def main():
     sort_by_week(s1_rows)
     extras_last(s1_rows)
     sort_by_week(team_blocks)
+    off1 = _off_roster(you_s, C.SALES_ORDER)
     sec1 = {
         "no": "Ⅰ", "id": "you-sales", "title": "优爆品 · 拍档销售",
         "ds": you_s_ds, "week_window": yw, "rows": s1_rows, "teams": team_blocks,
-        "note": "优爆品目标/数/完成率/推P 取自优品3.0「拍档销售」表；周增长 = 上周一~周五净增；按周增长降序排列。",
+        "note": ("优爆品目标/数/完成率/推P 取自优品3.0「拍档销售」表；完成率 = 当前优爆品数 ÷ 当季度累计目标；"
+                 "周增长 = 上周一~周五净增；按周增长降序排列。" + _off_note(off1)),
         "sort": "week",
     }
 
@@ -681,9 +713,12 @@ def main():
         "no": "Ⅱ", "id": "you-kefu", "title": "优爆品 · 拍档客服",
         "ds": you_k_ds, "week_window": kw, "rows": s2_rows,
         "teams": [kefu_roll],
-        "note": ("取自优品3.0「拍档客服」表；按周增长降序排列。"
-                 "合计目标取「拍档公司」卡 144,921（含未下发/未分配部分）；"
-                 "汤青芬目标平台自 11-23 起置空，沿用 11-20 的 5,415。"),
+        "note": ("取自优品3.0「拍档客服」表；完成率 = 当前优爆品数 ÷ 当季度累计目标，按周增长降序排列。"
+                 + (f"合计目标取「拍档公司」卡 {kefu_roll.get('target'):,.0f}，"
+                    + ("与 11 人目标之和一致。" if not kefu_roll.get("unalloc")
+                       else f"其中 {kefu_roll.get('unalloc'):,.0f} 为未下发/未分配部分，逐人相加会少算。")
+                    if kefu_roll.get("target") else "")
+                 + " 目标为空白的人员（平台未下发）显示 --，不做估算。"),
         "sort": "week",
     }
 
@@ -706,10 +741,13 @@ def main():
     sort_by_week(s3_rows)
     extras_last(s3_rows)
     sort_by_week(blocks3)
+    off3 = _off_roster(hot_s, C.HOT_SALES_ORDER)
     sec3 = {
         "no": "Ⅲ", "id": "hot-sales", "title": "市场热卖品 · 拍档销售",
         "ds": hot_s_ds, "week_window": sw, "rows": s3_rows, "teams": blocks3,
-        "note": "热卖品数 = 当季度定招品数；推P = 曾经是市场热卖且当前是定招品且在 p4p 推广中的商品数；按周增长降序（基线未补齐者置底）。",
+        "note": ("热卖品数 = 当季度定招品数；完成率 = 热卖品数 ÷ 当季度目标；"
+                 "推P = 曾经是市场热卖且当前是定招品且在 p4p 推广中的商品数；"
+                 "按周增长降序（基线未补齐者置底）。" + _off_note(off3)),
         "sort": "week",
     }
 
@@ -774,6 +812,13 @@ def main():
     print("周增长基线：", "有" if yc else "无（显示 --）")
     if warnings:
         print("告警：", "；".join(sorted(set(warnings))))
+    # 完成率自检：平台列 vs 数量/目标 现算，差 > 0.5 个百分点就报出来
+    if PCT_MISMATCH:
+        print("完成率不一致（平台 vs 现算）：")
+        for m in PCT_MISMATCH:
+            print("   ", m)
+    else:
+        print("完成率自检：平台列与「数量/目标」全部一致")
 
     return board
 
