@@ -7,15 +7,16 @@
   热卖品-销售  hot-sales-sales.json
   热卖品-客服  hot-sales-kefu.json
 
-产出：build/nb_board.json + index.html（四板块，一个 sheet 一个板块）。
-周增长：按「上周一~周五净增」口径，用本项目自有的日更历史（nb_history.json）计算；
-        基线缺失时显示 --，绝不用别的口径顶替。
+ 产出：build/nb_board.json + index.html（四板块，一个 sheet 一个板块）。
+ 周增长：取数日数值 − 上周日数值（逐人各算，2026-12-09 用户定口径），
+         用本项目自有的日更历史（nb_history.json）计算；基线缺失时显示 --，绝不换口径顶替。
 """
 
 import glob
 import io
 import json
 import os
+import re
 import sys
 from datetime import date, datetime, timedelta
 
@@ -188,58 +189,36 @@ def record(h, ds, key, data):
         slot[name] = {"count": m["count"], "p4p": m["p4p"]}
 
 
-def week_anchor(today=None):
-    """窗口锚点 = 最近一个已完成的工作周周一。
-
-    数据日按 T+2 滞后，若按数据日回溯会把窗口整体推前一周（周末看屏
-    仍停在上上周）。改为按运行日：周六/周日及周一~周五都锁定「最近
-    已走完的周一~周五」，周一自动与周末结果一致，不会抖动。
-    """
-    d = today or date.today()
-    this_monday = d - timedelta(days=d.weekday())
-    return this_monday if d.weekday() >= 5 else this_monday - timedelta(days=7)
+# 2026-12-09 起周增长口径改为「取数日 vs 上周日」，原 week_anchor/last_week_window 已废弃删除，
+# 见下方 last_sunday / week_delta。
 
 
-def last_week_window(ds):
-    """最近完成工作周 周一~周五 与基线（周一前一天）。
-
-    ds 仅用于「数据日完全缺失」时的兜底，正常以运行日为准。
-    """
-    if ds:
-        try:
-            datetime.strptime(ds, "%Y-%m-%d")
-        except ValueError:
-            ds = None
-    mon = week_anchor()
-    fri = mon + timedelta(days=4)
-    base = mon - timedelta(days=1)
-    return mon, fri, base
+def last_sunday(ds):
+    """ds 之前最近的一个周日（周一~周六回退到上一个周日，周日回退 7 天）。"""
+    d = datetime.strptime(ds, "%Y-%m-%d").date()
+    back = (d.weekday() + 1) % 7 or 7
+    return d - timedelta(days=back)
 
 
 def week_delta(h, ds, key, field):
-    """返回 ({name: delta}, meta)。基线缺失返回 ({}, meta with short_by=None)。"""
+    """周增长 = 当前数据日数值 − **上周日**数值，逐人各算各的。
+
+    2026-12-09 用户定口径（取代原来的「上周一~周五」窗口）：
+    以周一到周日为一周，本周增量 = 取数日 − 上周日收盘；这样周一也有数，
+    不会像旧口径那样在数据日=周一时整表为 0。
+    """
     if not ds:
-        return {}, {"mon": None, "fri": None, "base": None, "short_by": None}
-    mon, fri, base = last_week_window(ds)
-    hb = h.get(base.isoformat(), {}).get(key)
+        return {}, {"base": None, "end": None, "status": "无数据日"}
+    try:
+        base = last_sunday(ds)
+    except ValueError:
+        return {}, {"base": None, "end": ds, "status": "数据日非法"}
+    hb = (h.get(base.isoformat()) or {}).get(key)
+    he = (h.get(ds) or {}).get(key)
     if not hb:
-        return {}, {"mon": mon.isoformat(), "fri": fri.isoformat(),
-                    "base": base.isoformat(), "short_by": None, "status": "基线缺失"}
-    # 末端：优先周五，缺则回退到窗口内更早的可用日
-    end = None
-    short = 0
-    for back in range(0, 5):
-        cand = fri - timedelta(days=back)
-        if cand < mon:
-            break
-        if h.get(cand.isoformat(), {}).get(key):
-            end = cand
-            short = back
-            break
-    if end is None:
-        return {}, {"mon": mon.isoformat(), "fri": fri.isoformat(),
-                    "base": base.isoformat(), "short_by": None, "status": "末端缺失"}
-    he = h[end.isoformat()][key]
+        return {}, {"base": base.isoformat(), "end": ds, "status": "周日基线缺失"}
+    if not he:
+        return {}, {"base": base.isoformat(), "end": ds, "status": "末端缺失"}
     out = {}
     for name, cur in he.items():
         b = (hb.get(name) or {}).get(field)
@@ -247,9 +226,7 @@ def week_delta(h, ds, key, field):
         if b is None or c is None:
             continue
         out[name] = c - b
-    return out, {"mon": mon.isoformat(), "fri": fri.isoformat(),
-                 "base": base.isoformat(), "end": end.isoformat(),
-                 "short_by": short, "status": "ok"}
+    return out, {"base": base.isoformat(), "end": ds, "status": "ok"}
 
 
 # ---------------- 组装 ----------------
@@ -347,6 +324,23 @@ def _off_roster(data, roster):
     return out
 
 
+def _gap_note(blocks):
+    items = [f"{b['team']} {'、'.join(b['week_gap'])}" for b in blocks if b.get("week_gap")]
+    if not items:
+        return ""
+    return f" 无上周日基线、未计入队周增长：{'；'.join(items)}。"
+
+
+def _no_tgt_note(rows):
+    """名单内有人在源表里没有目标（平台未下发）——数量照算会拉高团队完成率，必须点出来。"""
+    who = [(r["name"], r["count"]) for r in rows
+           if r.get("target") in (None, 0) and r.get("count") not in (None, 0)]
+    if not who:
+        return ""
+    txt = "、".join(f"{n} {int(c)}" for n, c in who)
+    return f" 平台未下发目标：{txt}（数量计入合计、目标不计，完成率会被拉高）。"
+
+
 def _off_note(off):
     if not off:
         return ""
@@ -370,12 +364,13 @@ def team_rollup(members, rows):
             p4p += r["p4p"]
         weeks.append(r["week"])
         pweeks.append(r["p4p_week"])
-    # 合计行的周增长：源表里完全没有这个人（客户被改派走/离职）→ 计 0，不算「缺基线」；
-    # 只有「人在表里但基线快照缺」时，合计才置 --（2026-12-09 修：王钢缺席导致整队周增长变空）。
-    wk_ok = all(w is not None for w, r in zip(weeks, rows) if not r["missing"])
-    pk_ok = all(w is not None for w, r in zip(pweeks, rows) if not r["missing"])
-    wk = sum(w for w in weeks if w is not None) if wk_ok else None
-    pk = sum(w for w in pweeks if w is not None) if pk_ok else None
+    # 合计行周增长 = 有基线的成员相加；源表里没有这个人（改派走/离职）计 0。
+    # 有人在表里但缺上周日基线（当天才被改派进来）→ 不计入，并在表脚注点名，
+    # 否则整队周增长会因为一个新人变空（2026-12-09 陈佳慧/谢煜琰）。
+    wk = sum(w for w in weeks if w is not None) if any(w is not None for w in weeks) else None
+    pk = sum(w for w in pweeks if w is not None) if any(w is not None for w in pweeks) else None
+    gap = [r["name"] for r in rows
+           if not r["missing"] and (r["week"] is None)]
     return {
         "team": "",
         "members": len(members),
@@ -385,6 +380,7 @@ def team_rollup(members, rows):
         "p4p": p4p if p4p else None,
         "week": wk,
         "p4p_week": pk,
+        "week_gap": gap,
     }
 
 
@@ -554,14 +550,24 @@ def customers_block():
     out = {}
     cur_ds, cur_name, cur_id = load_customer_metrics()
     same_id, same_name = load_customer_ds(cur_ds) if cur_ds else (set(), set())
-    # 本周基线：同一张表取周一（或更早最近一次）快照
+    # 本周基线：与人员表同口径 —— 取数日对比「上周日」（2026-12-09 用户定）
     base_ds, base_name, base_id = None, {}, {}
     files = sorted(glob.glob(os.path.join(C.RAW_DIR, CUSTOMER_METRIC_GLOB)))
-    # 本周基线 = 本周一（不是"上一份快照"）：ds 往前推到当周周一
     _d = datetime.strptime(cur_ds, "%Y%m%d").date() if cur_ds else None
-    _mon = (_d - timedelta(days=_d.weekday())).strftime("%Y%m%d") if _d else None
-    _monf = [f for f in files if _mon and _mon in os.path.basename(f)]
-    older = _monf[:1] or [f for f in files if cur_ds and cur_ds not in os.path.basename(f)]
+    _sun = None
+    if _d:
+        _sun = _d - timedelta(days=((_d.weekday() + 1) % 7 or 7))
+    older = []
+    if _sun:
+        _want = _sun.strftime("%Y%m%d")
+        older = [f for f in files if _want in os.path.basename(f)][:1]
+        if not older:
+            # 上周日没采到：取「不晚于上周日」的最近一份，base_ds 会如实显示实际用了哪天
+            def _fdate(f):
+                m = re.search(r"(\d{8})", os.path.basename(f))
+                return m.group(1) if m else ""
+            earlier = [f for f in files if _fdate(f) and _fdate(f) <= _want and _fdate(f) != cur_ds]
+            older = sorted(earlier, key=_fdate)[-1:]
     if not older and len(files) > 1:
         older = files[:-1]
     if older:
@@ -685,7 +691,8 @@ def main():
         "no": "Ⅰ", "id": "you-sales", "title": "优爆品 · 拍档销售",
         "ds": you_s_ds, "week_window": yw, "rows": s1_rows, "teams": team_blocks,
         "note": ("优爆品目标/数/完成率/推P 取自优品3.0「拍档销售」表；完成率 = 当前优爆品数 ÷ 当季度累计目标；"
-                 "周增长 = 上周一~周五净增；按周增长降序排列。" + _off_note(off1)),
+                 "周增长 = 取数日对比上周日（逐人各算）；按周增长降序排列。"
+                 + _off_note(off1) + _no_tgt_note(s1_rows) + _gap_note(team_blocks)),
         "sort": "week",
     }
 
@@ -747,7 +754,8 @@ def main():
         "ds": hot_s_ds, "week_window": sw, "rows": s3_rows, "teams": blocks3,
         "note": ("热卖品数 = 当季度定招品数；完成率 = 热卖品数 ÷ 当季度目标；"
                  "推P = 曾经是市场热卖且当前是定招品且在 p4p 推广中的商品数；"
-                 "按周增长降序（基线未补齐者置底）。" + _off_note(off3)),
+                 "周增长 = 取数日对比上周日；按周增长降序（基线未补齐者置底）。"
+                 + _off_note(off3) + _gap_note(blocks3)),
         "sort": "week",
     }
 
@@ -780,7 +788,7 @@ def main():
             "you_ds": you_s_ds,
             "hot_sales_ds": hot_s_ds,
             "hot_kefu_ds": hot_k_ds,
-            "week_rule": "周增长 = 最近一个已完成工作周（周一~周五）净增，周六起切换新一周；两端快照缺一即 --",
+            "week_rule": "周增长 = 取数日数值 − 上周日数值（逐人各算），缺基线即 --",
             "sources": [
                 "优品3.0 · 拍档销售", "优品3.0 · 拍档客服",
                 "市场热卖定招 · 拍档销售", "市场热卖定招 · 拍档客服",
