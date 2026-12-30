@@ -506,6 +506,52 @@ def load_customer_metrics(ds=None):
     return meta_ds, by_name, by_id
 
 
+def load_customer_sales(ds=None):
+    """同一张客户快照里的「拍档销售」列 -> (id->sales, 规范名->sales)。
+
+    名单（首次年 / 十大行业）自带的拍档销售是导入当天的值，客户改派后会过时；
+    这里读平台当前归属，供 customers_block 校正名单里的个别归属。
+    """
+    files = sorted(glob.glob(os.path.join(C.RAW_DIR, CUSTOMER_METRIC_GLOB)))
+    if not files:
+        return {}, {}
+    if ds:
+        files = [f for f in files if ds in os.path.basename(f)] or files
+    try:
+        raw = json.load(io.open(files[-1], encoding="utf-8"))
+    except Exception:
+        return {}, {}
+    raw = _unwrap_value(raw)
+    cols = _col_names(raw.get("columns") or [])
+    vals = raw.get("values") or []
+    idx = {c: i for i, c in enumerate(cols) if c}
+    i_s = idx.get("拍档销售")
+    if i_s is None:
+        return {}, {}
+    i_id = idx.get("admin_mbr_id") or idx.get("partner_id")
+    i_nm = idx.get("公司名称") or idx.get("客户名称")
+
+    def txt(v):
+        if isinstance(v, dict):
+            v = v.get("v")
+        return str(v).strip() if v is not None else ""
+
+    by_id, by_name = {}, {}
+    for row in vals:
+        s = txt(row[i_s]) if len(row) > i_s else ""
+        if not s:
+            continue
+        if i_id is not None and len(row) > i_id:
+            cid = txt(row[i_id])
+            if cid:
+                by_id[cid] = s
+        if i_nm is not None and len(row) > i_nm:
+            nm = txt(row[i_nm])
+            if nm:
+                by_name[_norm_name(nm)] = s
+    return by_id, by_name
+
+
 def load_customer_ds(ds):
     """同一张快照里「行级 ds == 当天」的客户键集合，用于标注回落到更早一份的客户。
 
@@ -550,6 +596,8 @@ def customers_block():
     out = {}
     cur_ds, cur_name, cur_id = load_customer_metrics()
     same_id, same_name = load_customer_ds(cur_ds) if cur_ds else (set(), set())
+    live_sales_id, live_sales_name = load_customer_sales(cur_ds)
+    prefer_sales = set(getattr(C, "CUSTOMER_SALES_PREFER", []) or [])
     # 本周基线：与人员表同口径 —— 取数日对比「上周日」（2026-12-09 用户定）
     base_ds, base_name, base_id = None, {}, {}
     files = sorted(glob.glob(os.path.join(C.RAW_DIR, CUSTOMER_METRIC_GLOB)))
@@ -621,7 +669,12 @@ def customers_block():
                 week = cnt - base
             if cnt is None:
                 miss += 1
-            rows.append({"name": nm, "sales": it.get("sales") or "",
+            sales = it.get("sales") or ""
+            live = ((live_sales_id.get(str(cid).strip()) if cid else None)
+                    or live_sales_name.get(_norm_name(nm)))
+            if live and live in prefer_sales:
+                sales = live
+            rows.append({"name": nm, "sales": sales,
                          "count": cnt, "week": week,
                          "industry": it.get("命中赛道") or it.get("二级行业") or "",
                          "fb": is_fb})
